@@ -17,15 +17,20 @@ import { Button } from "@/components/ui/button";
 import { useDataSync } from "@/contexts/DataSyncContext";
 import { getImageOrNull, picturesFirst } from "@/lib/imageHelpers";
 import { getTopicBySlug } from "@/lib/topics";
+import { LATEST_ISSUE } from "@/lib/latestIssue";
+import { cn } from "@/lib/utils";
 
 export default function SectionPage() {
   // Subscribe to Supabase sync — re-renders automatically when fresh data arrives
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { syncVersion } = useDataSync();
   const { slug } = useParams<{ slug: string }>();
-  // Topic pages (Politics, Technology…) are laid out exactly like sections;
-  // getPublicArticlesBySection already knows how to fill them.
-  const section = slug ? getSectionBySlug(slug) ?? getTopicBySlug(slug) : undefined;
+  // Topic pages (Politics, Technology…) and the Latest Issue are laid out
+  // exactly like sections; getPublicArticlesBySection already knows how to
+  // fill them.
+  const section = slug
+    ? getSectionBySlug(slug) ?? getTopicBySlug(slug) ?? (slug === LATEST_ISSUE.slug ? LATEST_ISSUE : undefined)
+    : undefined;
   const articles = slug ? getPublicArticlesBySection(slug) : [];
   const mostPopular = getMostPopularPublic(5);
 
@@ -76,6 +81,20 @@ export default function SectionPage() {
           {/* Subsection nav */}
           <nav className="mt-6 -mx-4 px-4 overflow-x-auto no-scrollbar" aria-label="Section navigation">
             <ul className="flex items-center gap-1.5 w-max">
+              {/* First and in red, as in the masthead. */}
+              <li>
+                <Link
+                  to={`/section/${LATEST_ISSUE.slug}`}
+                  className={cn(
+                    "px-3.5 py-2 text-sm font-semibold whitespace-nowrap rounded-lg transition-colors touch-manipulation",
+                    slug === LATEST_ISSUE.slug
+                      ? "bg-accent text-accent-foreground"
+                      : "text-accent hover:bg-muted active:bg-muted",
+                  )}
+                >
+                  {LATEST_ISSUE.name}
+                </Link>
+              </li>
               {sections.map((s) => (
                 <li key={s.slug}>
                   <Link
@@ -96,7 +115,11 @@ export default function SectionPage() {
 
         {articles.length === 0 ? (
           <div className="text-center py-16">
-            <p className="text-muted-foreground">No articles found in this section.</p>
+            <p className="text-muted-foreground">
+              {slug === LATEST_ISSUE.slug
+                ? "The stories from our next issue will be here as soon as it comes out."
+                : "No articles found in this section."}
+            </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">

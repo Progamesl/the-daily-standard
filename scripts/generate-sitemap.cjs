@@ -22,7 +22,7 @@ const today = new Date().toISOString().split("T")[0];
 // The sections the paper actually runs. The sitemap this replaces advertised
 // world, politics, business, technology, science and health — none of which
 // exist here — so crawlers were being sent to empty pages.
-const SECTIONS = ["us", "arts", "opinion", "sports", "features", "editorial"];
+const SECTIONS = ["latest-issue", "us", "arts", "opinion", "sports", "features", "editorial"];
 
 const STATIC_ROUTES = ["", "/about", "/contact", "/subscribe", "/staff", "/advertise"];
 

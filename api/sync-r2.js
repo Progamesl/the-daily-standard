@@ -40,8 +40,8 @@ const {
 
 /**
  * Story data the CMS keeps among a story's internal notes, because the
- * articles table has no column for it: co-authors, topic pages and the
- * picture inside the story. See
+ * articles table has no column for it: co-authors, topic pages, the
+ * picture inside the story and the latest issue. See
  * src/lib/storyNotes.ts, which this copies. Only these values are published;
  * the notes themselves never leave this file.
  */
@@ -71,6 +71,11 @@ function readTopics(notes) {
   return Array.isArray(topics) ? [...new Set(topics.filter(t => typeof t === 'string' && t))] : [];
 }
 
+/** Whether the story is in the newest print issue (the Latest Issue page). */
+function readLatestIssue(notes) {
+  return readNoteEntry(notes, 'latest_issue') !== null;
+}
+
 /** The picture placed between two paragraphs, with its caption. */
 function readMidImage(notes) {
   const entry = readNoteEntry(notes, 'mid_image');
@@ -88,6 +93,7 @@ function rowToPublic(row) {
   const coAuthors = Array.isArray(row.coAuthors) ? row.coAuthors : readCoAuthors(row.internal_notes);
   const topics = Array.isArray(row.topics) ? row.topics : readTopics(row.internal_notes);
   const midImage = row.midImage ?? readMidImage(row.internal_notes);
+  const latestIssue = row.latestIssue === true || readLatestIssue(row.internal_notes);
   return {
     id: String(row.id ?? ''),
     slug: row.slug ?? '',
@@ -118,6 +124,7 @@ function rowToPublic(row) {
     audioUrl: row.audio_url ?? row.audioUrl ?? '',
     ...(coAuthors.length ? { coAuthors } : {}),
     ...(topics.length ? { topics } : {}),
+    ...(latestIssue ? { latestIssue: true } : {}),
     ...(midImage ? { midImage } : {}),
   };
 }

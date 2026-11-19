@@ -24,6 +24,7 @@ import type { R2ArticleListItem } from '@/lib/r2Articles';
 import { normalizeArticle, slugMatches } from '@/lib/normalizeArticle';
 import { readCoAuthors } from '@/lib/coAuthors';
 import { readTopics } from '@/lib/topics';
+import { LATEST_ISSUE, readLatestIssue } from '@/lib/latestIssue';
 import { readMidImage } from '@/lib/midImage';
 
 // The bundled WordPress export isn't runtime-type-checked either (it contains
@@ -84,6 +85,7 @@ function adminToPublic(admin: AdminArticle): Article {
     },
     coAuthors: readCoAuthors(admin.internalNotes),
     topics: readTopics(admin.internalNotes),
+    latestIssue: readLatestIssue(admin.internalNotes),
     midImage: readMidImage(admin.internalNotes),
     publishedAt: new Date(admin.publishedAt),
     updatedAt: admin.updatedAt ? new Date(admin.updatedAt) : undefined,
@@ -171,10 +173,16 @@ export function getPublicArticleById(id: string): Article | undefined {
   return getAllPublicArticles().find(a => String(a.id) === String(id));
 }
 
-/** A section's stories, or a topic page's — the slugs never overlap (see topics.ts). */
+/**
+ * A section's stories, a topic page's, or the latest issue's — the slugs never
+ * overlap (see topics.ts and latestIssue.ts).
+ */
 export function getPublicArticlesBySection(section: string): Article[] {
+  const inPage = section === LATEST_ISSUE.slug
+    ? (a: Article) => a.latestIssue === true
+    : (a: Article) => a.section === section || (a.topics ?? []).includes(section);
   return getAllPublicArticles()
-    .filter(a => a.section === section || (a.topics ?? []).includes(section))
+    .filter(inPage)
     .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
 }
 

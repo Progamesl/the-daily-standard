@@ -46,7 +46,7 @@ function getRequiredEnv() {
   return env;
 }
 
-/** Co-authors, topic pages and the picture inside the story, kept among a story's internal notes — copies of the ones in api/sync-r2.js. */
+/** Co-authors, topic pages, the picture inside the story and the latest issue, kept among a story's internal notes — copies of the ones in api/sync-r2.js. */
 function readNoteEntry(notes, kind) {
   if (!Array.isArray(notes)) return null;
   for (const note of notes) {
@@ -71,6 +71,10 @@ function readTopics(notes) {
   return Array.isArray(topics) ? [...new Set(topics.filter(t => typeof t === 'string' && t))] : [];
 }
 
+function readLatestIssue(notes) {
+  return readNoteEntry(notes, 'latest_issue') !== null;
+}
+
 function readMidImage(notes) {
   const entry = readNoteEntry(notes, 'mid_image');
   const url = typeof entry?.url === 'string' ? entry.url.trim() : '';
@@ -87,6 +91,7 @@ function rowToPublic(row) {
   const coAuthors = Array.isArray(row.coAuthors) ? row.coAuthors : readCoAuthors(row.internal_notes);
   const topics = Array.isArray(row.topics) ? row.topics : readTopics(row.internal_notes);
   const midImage = row.midImage ?? readMidImage(row.internal_notes);
+  const latestIssue = row.latestIssue === true || readLatestIssue(row.internal_notes);
   return {
     id: String(row.id ?? ''),
     slug: row.slug ?? '',
@@ -115,6 +120,7 @@ function rowToPublic(row) {
     isCinematic: row.is_cinematic ?? row.isCinematic ?? false,
     ...(coAuthors.length ? { coAuthors } : {}),
     ...(topics.length ? { topics } : {}),
+    ...(latestIssue ? { latestIssue: true } : {}),
     ...(midImage ? { midImage } : {}),
   };
 }

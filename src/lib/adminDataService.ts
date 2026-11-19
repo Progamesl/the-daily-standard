@@ -8,6 +8,7 @@
  */
 import octagonData from '@/data/octagonData.json';
 import { logActivity } from '@/lib/adminUserService';
+import { LATEST_ISSUE_NOTE_ID, readLatestIssue, withLatestIssue } from '@/lib/latestIssue';
 
 // ─── Workflow ─────────────────────────────────────────────────────────────────
 
@@ -708,6 +709,94 @@ export async function setArticleFeatured(id: string, featured: boolean): Promise
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('octagon-data-sync'));
 
   return article?.status === 'published' ? publishToReaders() : null;
+}
+
+/**
+ * Which stories are in the latest issue (see src/lib/latestIssue.ts).
+ *
+ * The Stories page holds stories without their notes, so this asks the
+ * database for just the ids whose notes carry the entry rather than loading
+ * everybody's notes. With no database, the copies on this computer say.
+ */
+export async function getLatestIssueIds(): Promise<Set<string>> {
+  const { supabase } = typeof window !== 'undefined' ? await import('./supabaseClient') : { supabase: null };
+  if (!supabase) {
+    return new Set(getAdminArticlesList().filter(a => readLatestIssue(a.internalNotes)).map(a => a.id));
+  }
+  const { data, error } = await supabase
+    .from('articles')
+    .select('id')
+    .contains('internal_notes', JSON.stringify([{ id: LATEST_ISSUE_NOTE_ID }]));
+  if (error) throw new Error('Could not load which stories are in the latest issue.');
+  return new Set(((data ?? []) as { id: string }[]).map(r => String(r.id)));
+}
+
+/**
+ * Puts stories into the latest issue or takes them out, changing that one
+ * entry in each story's notes and nothing else. The Stories page holds stories
+ * without their notes, so each story's current notes are read from the
+ * database first instead of a full save writing the gap back.
+ *
+ * Rebuilds the public site once at the end, if any of them is live, and
+ * resolves to that result; null when there was nothing to rebuild.
+ */
+export async function setLatestIssue(
+  ids: string[],
+  inIssue: boolean,
+  by?: { id?: string; name?: string },
+): Promise<PublishResult | null> {
+  const articles = getAdminArticlesMap();
+  const { supabase } = typeof window !== 'undefined' ? await import('./supabaseClient') : { supabase: null };
+  let anyLive = false;
+  let changed = 0;
+  let failure: Error | null = null;
+
+  for (const id of ids) {
+    const article = articles[id];
+    try {
+      let notes: InternalNote[];
+      if (supabase) {
+        const { data: row, error: readError } = await supabase
+          .from('articles').select('internal_notes, status').eq('id', id).maybeSingle();
+        if (readError || !row) throw new Error('That story could not be found. Refresh the page and try again.');
+        const current = row as unknown as { internal_notes: InternalNote[] | null; status: string };
+        notes = withLatestIssue(current.internal_notes ?? [], inIssue, by);
+        if (notes !== current.internal_notes) {
+          const { data, error } = await supabase
+            .from('articles').update({ internal_notes: notes } as never).eq('id', id).select('id');
+          if (error || !data?.length) throw new Error('The latest issue could not be saved. Try again.');
+        }
+        if (current.status === 'published') anyLive = true;
+      } else {
+        if (!article) throw new Error('That story could not be found. Refresh the page and try again.');
+        notes = withLatestIssue(article.internalNotes, inIssue, by);
+        if (article.status === 'published') anyLive = true;
+      }
+      if (article) articles[id] = { ...article, internalNotes: notes };
+      changed++;
+    } catch (err) {
+      failure = err instanceof Error ? err : new Error(String(err));
+      break;
+    }
+  }
+
+  if (changed) {
+    if (supabase) {
+      supabaseArticlesCache = null;
+      supabaseArticlesCacheTime = 0;
+      try { localStorage.removeItem(LIST_FETCH_TIME_KEY); } catch { /* non-fatal */ }
+    }
+    setStorage(ARTICLES_KEY, articles);
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('octagon-data-sync'));
+  }
+  const publish = anyLive ? await publishToReaders() : null;
+
+  if (failure) {
+    throw new Error(changed
+      ? `${changed} of ${ids.length} stories were changed and the rest were not. ${failure.message}`
+      : failure.message);
+  }
+  return publish;
 }
 
 export async function createAdminArticle(

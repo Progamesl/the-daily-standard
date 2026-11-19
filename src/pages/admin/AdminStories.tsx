@@ -16,13 +16,13 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {
   Search, PenSquare, Trash2, Copy, Eye, Edit, MoreVertical,
-  CheckSquare, Square, Flame, AlertTriangle, History, Star, X, ImageOff,
+  CheckSquare, Square, Flame, AlertTriangle, History, Star, X, ImageOff, Newspaper,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   getAdminArticlesList, deleteAdminArticle, duplicateAdminArticle,
   importJsonArticle, getDeletedArticleIds, getAdminArticle, getAdminArticleBySlug,
-  setArticleFeatured, getAdminArticlesMap,
+  setArticleFeatured, getAdminArticlesMap, getLatestIssueIds, setLatestIssue,
   type AdminArticle,
   WORKFLOW_LABELS, WORKFLOW_COLORS, PRIORITY_COLORS,
 } from '@/lib/adminDataService';
@@ -33,6 +33,7 @@ import { articles as jsonArticles } from '@/data/seedData';
 import { cn } from '@/lib/utils';
 import { getImageOrNull } from '@/lib/imageHelpers';
 import { CAROUSEL_SLOTS, CAROUSEL_SECONDS } from '@/lib/homepageCarousel';
+import { LATEST_ISSUE } from '@/lib/latestIssue';
 
 
 const SECTION_NAMES: Record<string, string> = {
@@ -305,6 +306,21 @@ export default function AdminStories() {
     }
   };
 
+  /**
+   * The story's id in the database, importing it first if it is an archive
+   * story that is only in the bundled file — there is no row to change until
+   * then, the same step Edit takes. Asked of the admin's own list rather than
+   * read off the id: some archive stories carry database-style ids without
+   * being in the database.
+   */
+  const idInDatabase = async (article: AdminArticle, why: string): Promise<string> => {
+    if (getAdminArticlesMap()[article.id]) return article.id;
+    const imported = await importJsonArticle(article as unknown as Record<string, unknown>);
+    logActivity('article_imported', `Imported "${imported.headline}" so it could be ${why}`,
+      currentUser?.id, imported.id, currentUser?.displayName);
+    return imported.id;
+  };
+
   // ── Homepage carousel ──────────────────────────────────────────────────────
   // Starred stories, in the order the homepage shows them: newest first.
   const starred = useMemo(
@@ -325,17 +341,7 @@ export default function AdminStories() {
     }
     setStarring(article.id);
     try {
-      // An archive story is only in the bundled file until someone imports
-      // it, and there is no row to star until then — the same step Edit takes.
-      // Asked of the admin's own list rather than read off the id: some
-      // archive stories carry database-style ids without being in the database.
-      let id = article.id;
-      if (!getAdminArticlesMap()[article.id]) {
-        const imported = await importJsonArticle(article as unknown as Record<string, unknown>);
-        id = imported.id;
-        logActivity('article_imported', `Imported "${imported.headline}" so it could be starred`,
-          currentUser?.id, imported.id, currentUser?.displayName);
-      }
+      const id = await idInDatabase(article, 'starred');
       const publish = await setArticleFeatured(id, on);
       logActivity(
         on ? 'article_starred' : 'article_unstarred',
@@ -356,6 +362,90 @@ export default function AdminStories() {
       toast.error(err instanceof Error ? err.message : 'Could not change the star.');
     } finally {
       setStarring(null);
+    }
+  };
+
+  // ── Latest issue ───────────────────────────────────────────────────────────
+  // Stories on the red Latest Issue page. The list holds stories without their
+  // notes, where this is kept, so the ids are asked of the database.
+  const [issueIds, setIssueIds] = useState<Set<string>>(new Set());
+  const [issueLoadFailed, setIssueLoadFailed] = useState(false);
+  // One change at a time: each one rebuilds the public site, and two racing
+  // rebuilds can finish in the wrong order and leave a story off the page.
+  const [issueBusy, setIssueBusy] = useState(false);
+  const [clearIssueOpen, setClearIssueOpen] = useState(false);
+
+  const loadIssue = useCallback(async () => {
+    try {
+      setIssueIds(await getLatestIssueIds());
+      setIssueLoadFailed(false);
+    } catch {
+      setIssueLoadFailed(true);
+    }
+  }, []);
+  useEffect(() => { loadIssue(); }, [loadIssue, syncVersion]);
+
+  const inIssue = useMemo(
+    () => allArticles
+      .filter(a => issueIds.has(a.id))
+      .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()),
+    [allArticles, issueIds],
+  );
+  const by = { id: currentUser?.id, name: currentUser?.displayName };
+
+  const reportIssuePublish = (publish: Awaited<ReturnType<typeof setLatestIssue>>, done: string) => {
+    if (publish && !publish.ok) {
+      toast.error('Saved, but the Latest Issue page was not updated', { description: publish.reason, duration: 12000 });
+    } else {
+      toast.success(done);
+    }
+  };
+
+  /** Put stories into the latest issue, or take them out. */
+  const changeIssue = async (stories: AdminArticle[], on: boolean) => {
+    if (!stories.length) return;
+    setIssueBusy(true);
+    try {
+      const ids: string[] = [];
+      for (const a of stories) ids.push(await idInDatabase(a, on ? 'put in the latest issue' : 'taken out of the latest issue'));
+      const publish = await setLatestIssue(ids, on, by);
+      stories.forEach((a, i) => logActivity(
+        on ? 'latest_issue_added' : 'latest_issue_removed',
+        on ? `Put "${a.headline}" in the latest issue` : `Took "${a.headline}" out of the latest issue`,
+        currentUser?.id, ids[i], currentUser?.displayName,
+      ));
+      const unpublished = stories.filter(a => a.status !== 'published').length;
+      const what = stories.length === 1 ? `"${stories[0].headline}"` : `${stories.length} stories`;
+      reportIssuePublish(publish, on
+        ? `${what} ${stories.length === 1 ? 'is' : 'are'} in the latest issue${unpublished ? ` — ${unpublished === stories.length ? 'it shows' : `${unpublished} will show`} once published` : ''}.`
+        : `${what} taken out of the latest issue.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not change the latest issue.');
+    } finally {
+      setIssueBusy(false);
+      await loadIssue();
+      refresh();
+    }
+  };
+
+  /** A new issue is out: empty the page so the new one's stories can go in. */
+  const clearIssue = async () => {
+    // Every story with the mark, including any in the trash, so none comes
+    // back into the issue if it is restored.
+    const ids = Array.from(issueIds);
+    setIssueBusy(true);
+    try {
+      const publish = await setLatestIssue(ids, false, by);
+      logActivity('latest_issue_cleared', `Cleared the latest issue (${ids.length} ${ids.length === 1 ? 'story' : 'stories'}) to make way for a new one`,
+        currentUser?.id, undefined, currentUser?.displayName);
+      reportIssuePublish(publish, 'The latest issue is empty — mark the new issue\'s stories with the red square.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not clear the latest issue.');
+    } finally {
+      setIssueBusy(false);
+      setClearIssueOpen(false);
+      await loadIssue();
+      refresh();
     }
   };
 
@@ -386,6 +476,16 @@ export default function AdminStories() {
             className="text-white border-white/30 hover:bg-white/10 hover:text-white gap-1.5"
             onClick={() => setBulkDeleteOpen(true)}>
             <Trash2 className="h-3.5 w-3.5" /> Delete Selected
+          </Button>
+          <Button size="sm" variant="outline"
+            className="text-white border-white/30 hover:bg-white/10 hover:text-white gap-1.5"
+            disabled={issueBusy}
+            onClick={() => {
+              const toAdd = selectedList.filter(a => !issueIds.has(a.id));
+              if (toAdd.length) changeIssue(toAdd, true);
+              else toast.info('Those are all in the latest issue already.');
+            }}>
+            <Square className="h-3.5 w-3.5 fill-red-500 text-red-500" /> Add to Latest Issue
           </Button>
           <Button size="sm" variant="ghost"
             className="text-white/60 hover:text-white hover:bg-white/10 ml-auto"
@@ -455,6 +555,66 @@ export default function AdminStories() {
         )}
       </div>
 
+      {/* The Latest Issue page's stories, and the one-step reset for when the
+          next issue comes out. */}
+      <div className="mb-6 rounded-xl border border-red-200 bg-red-50/50 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+            <Square className="h-4 w-4 fill-red-600 text-red-600" />
+            Latest issue
+            <span className="font-normal text-slate-500">
+              · {inIssue.length} {inIssue.length === 1 ? 'story' : 'stories'}
+            </span>
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-xs text-slate-500">
+              Listed on the red{' '}
+              <a href={`/section/${LATEST_ISSUE.slug}`} target="_blank" rel="noopener noreferrer" className="font-medium text-red-700 hover:underline">
+                {LATEST_ISSUE.name}
+              </a>{' '}
+              page. Mark stories with the red square, or tick several and use Add to Latest Issue.
+            </p>
+            {issueIds.size > 0 && (
+              <Button size="sm" variant="outline" className="h-8 gap-1.5 border-red-200 bg-white text-red-700 hover:bg-red-50 hover:text-red-800"
+                disabled={issueBusy} onClick={() => setClearIssueOpen(true)}>
+                <Newspaper className="h-3.5 w-3.5" /> Start a new issue
+              </Button>
+            )}
+          </div>
+        </div>
+        {issueLoadFailed ? (
+          <p className="mt-2 text-xs text-red-700">
+            Could not load which stories are in the latest issue.{' '}
+            <button onClick={loadIssue} className="font-medium underline">Try again</button>
+          </p>
+        ) : inIssue.length === 0 ? (
+          <p className="mt-2 text-xs text-slate-500">
+            No stories yet. Until there are, the page tells readers the next issue is on its way.
+          </p>
+        ) : (
+          <ul className="mt-3 flex flex-wrap gap-2">
+            {inIssue.map(a => (
+              <li key={a.id} className="flex max-w-full items-center gap-1 rounded-full border border-red-200 bg-white py-1 pl-3 pr-1 text-xs">
+                <button onClick={() => handleEdit(a)} className="max-w-[16rem] truncate text-left font-medium text-slate-900 hover:text-blue-600">
+                  {a.headline}
+                </button>
+                {a.status !== 'published' && (
+                  <span className="shrink-0 text-[11px] text-amber-700">· not published yet</span>
+                )}
+                <button
+                  onClick={() => changeIssue([a], false)}
+                  disabled={issueBusy}
+                  className="rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
+                  aria-label={`Take "${a.headline}" out of the latest issue`}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-3 mb-6">
         <div className="relative flex-1 min-w-[200px] max-w-sm">
@@ -504,12 +664,15 @@ export default function AdminStories() {
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
         {/* Header */}
         <div className="hidden md:grid grid-cols-12 gap-4 px-6 py-3 bg-slate-50 border-b text-xs font-medium text-slate-500 uppercase tracking-wider items-center">
-          <div className="col-span-1 flex items-center gap-3">
+          <div className="col-span-1 flex items-center gap-2">
             <button onClick={toggleAll} className="text-slate-400 hover:text-slate-700">
               {allSelected ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4" />}
             </button>
-            <span title="Star up to four stories for the homepage carousel">
+            <span title="Star up to four stories for the homepage carousel" className="p-0.5">
               <Star className="h-4 w-4" aria-label="Homepage carousel" />
+            </span>
+            <span title="Red square: in the latest issue" className="p-0.5">
+              <Square className="h-4 w-4 fill-red-600 text-red-600" aria-label="Latest issue" />
             </span>
           </div>
           <div className="col-span-4">Title</div>
@@ -529,8 +692,8 @@ export default function AdminStories() {
                 selected.has(article.id) && 'bg-blue-50 hover:bg-blue-50',
                 isOverdue(article) && 'border-l-2 border-red-400'
               )}>
-              {/* Checkbox, and the homepage carousel star */}
-              <div className="md:col-span-1 flex items-center gap-3">
+              {/* Checkbox, the homepage carousel star, and the latest issue */}
+              <div className="md:col-span-1 flex items-center gap-2">
                 <Checkbox
                   className="hidden md:flex"
                   checked={selected.has(article.id)}
@@ -558,6 +721,23 @@ export default function AdminStories() {
                   )}
                 >
                   <Star className={cn('h-4 w-4', article.featured && 'fill-amber-400')} />
+                </button>
+                <button
+                  onClick={() => changeIssue([article], !issueIds.has(article.id))}
+                  disabled={issueBusy}
+                  aria-pressed={issueIds.has(article.id)}
+                  aria-label={issueIds.has(article.id)
+                    ? `Take "${article.headline}" out of the latest issue`
+                    : `Put "${article.headline}" in the latest issue`}
+                  title={issueIds.has(article.id)
+                    ? 'In the latest issue — click to take it out'
+                    : 'Put in the latest issue'}
+                  className={cn(
+                    'rounded p-0.5 transition-colors disabled:opacity-40',
+                    issueIds.has(article.id) ? 'text-red-600 hover:text-red-700' : 'text-slate-300 hover:text-red-600',
+                  )}
+                >
+                  <Square className={cn('h-4 w-4', issueIds.has(article.id) && 'fill-red-600')} />
                 </button>
               </div>
 
@@ -749,6 +929,30 @@ export default function AdminStories() {
               className="bg-red-600 hover:bg-red-700"
             >
               {deleting ? 'Deleting…' : `Delete ${selectedList.length}`}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Start a new issue */}
+      <AlertDialog open={clearIssueOpen} onOpenChange={o => { if (!issueBusy) setClearIssueOpen(o); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Start a new issue?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This takes all {issueIds.size} {issueIds.size === 1 ? 'story' : 'stories'} off the Latest Issue page.
+              The stories themselves stay on the site in their sections. Then mark the new issue&rsquo;s
+              stories with the red square, or tick them and use Add to Latest Issue.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={issueBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={e => { e.preventDefault(); clearIssue(); }}
+              disabled={issueBusy}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {issueBusy ? 'Clearing…' : 'Clear the latest issue'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

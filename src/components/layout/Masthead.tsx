@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { useSacramentoWeather } from "@/hooks/useSacramentoWeather";
 import { SearchDialog } from "@/components/search/SearchDialog";
 import { UserMenu } from "@/components/user/UserMenu";
+import { LATEST_ISSUE } from "@/lib/latestIssue";
 
 const sections = [
   { name: "News", slug: "us" },
@@ -243,6 +244,16 @@ export function Masthead() {
         <nav className="hidden lg:block border-t border-border" aria-label="Main navigation">
           <div className="container-newspaper">
             <ul className="flex items-center justify-center gap-1 py-2">
+              {/* The paper comes out in issues; this is the current one. Red,
+                  like Advertise and Staff, so it reads apart from the sections. */}
+              <li>
+                <Link
+                  to={`/section/${LATEST_ISSUE.slug}`}
+                  className="px-3 py-1.5 text-sm font-semibold text-accent hover:bg-muted rounded-sm transition-colors"
+                >
+                  {LATEST_ISSUE.name}
+                </Link>
+              </li>
               {sections.map((section) => (
                 <li key={section.slug}>
                   <Link
@@ -284,6 +295,15 @@ export function Masthead() {
             </div>
             <nav aria-label="Mobile navigation">
               <ul className="space-y-1">
+                <li>
+                  <Link
+                    to={`/section/${LATEST_ISSUE.slug}`}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="block px-4 py-4 text-lg font-semibold text-accent hover:bg-muted active:bg-muted rounded-lg transition-colors border-b border-border touch-manipulation"
+                  >
+                    {LATEST_ISSUE.name}
+                  </Link>
+                </li>
                 {sections.map((section) => (
                   <li key={section.slug}>
                     <Link

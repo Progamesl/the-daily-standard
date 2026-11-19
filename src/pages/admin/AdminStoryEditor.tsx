@@ -17,7 +17,7 @@ import { ImageUpload } from '@/components/admin/ImageUpload';
 import {
   ArrowLeft, Save, Eye, Send, Loader2, Clock, MessageSquare,
   History, Trash2, AlertTriangle, ChevronDown, ChevronUp, Search,
-  Undo2, Redo2, Sparkles, ClipboardList, ImageOff, X, Star,
+  Undo2, Redo2, Sparkles, ClipboardList, ImageOff, X, Star, Square,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -39,6 +39,7 @@ import { readCoAuthors, withCoAuthors, joinNames, type CoAuthorRef } from '@/lib
 import { TOPICS, readTopics, withTopics } from '@/lib/topics';
 import { isStoryDataNote } from '@/lib/storyNotes';
 import { CAROUSEL_SLOTS } from '@/lib/homepageCarousel';
+import { LATEST_ISSUE, readLatestIssue, withLatestIssue } from '@/lib/latestIssue';
 import { readMidImage, withMidImage, paragraphTexts, midImageSlot } from '@/lib/midImage';
 import { cn } from '@/lib/utils';
 import { DocxImporter } from '@/components/admin/DocxImporter';
@@ -80,6 +81,8 @@ interface FormState {
   midImageAfter: string;
   // Homepage Feature
   featured: boolean;
+  /** On the Latest Issue page (see src/lib/latestIssue.ts). */
+  latestIssue: boolean;
   isCinematic: boolean;
 }
 
@@ -90,7 +93,7 @@ const emptyForm: FormState = {
   assignedToId: '', deadline: '', priority: 'normal', pitchSummary: '',
   metaTitle: '', metaDescription: '', ogImage: '', canonicalUrl: '',
   midImage: '', midImageCaption: '', midImageAfter: 'middle',
-  featured: false, isCinematic: false,
+  featured: false, latestIssue: false, isCinematic: false,
 };
 
 export default function AdminStoryEditor() {
@@ -181,6 +184,7 @@ export default function AdminStoryEditor() {
       midImageCaption: mid?.caption ?? '',
       midImageAfter: mid?.after ? String(mid.after) : 'middle',
       featured: a.featured ?? false,
+      latestIssue: readLatestIssue(a.internalNotes),
       isCinematic: a.isCinematic ?? false,
     });
     setLastSaved(a.updatedAt ? new Date(a.updatedAt) : null);
@@ -436,19 +440,23 @@ export default function AdminStoryEditor() {
       canonicalUrl: form.canonicalUrl || undefined,
       featured: form.featured || undefined,
       isCinematic: form.isCinematic || undefined,
-      internalNotes: withMidImage(
-        withTopics(
-          withCoAuthors(article?.internalNotes, coAuthors, { id: currentUser?.id, name: currentUser?.displayName }),
-          form.topics ?? [],
+      internalNotes: withLatestIssue(
+        withMidImage(
+          withTopics(
+            withCoAuthors(article?.internalNotes, coAuthors, { id: currentUser?.id, name: currentUser?.displayName }),
+            form.topics ?? [],
+            { id: currentUser?.id, name: currentUser?.displayName },
+          ),
+          /^https?:\/\//i.test(midImageUrl.trim())
+            ? {
+                url: midImageUrl.trim(),
+                caption: (form.midImageCaption ?? '').trim(),
+                after: form.midImageAfter === 'middle' ? null : Number(form.midImageAfter) || null,
+              }
+            : null,
           { id: currentUser?.id, name: currentUser?.displayName },
         ),
-        /^https?:\/\//i.test(midImageUrl.trim())
-          ? {
-              url: midImageUrl.trim(),
-              caption: (form.midImageCaption ?? '').trim(),
-              after: form.midImageAfter === 'middle' ? null : Number(form.midImageAfter) || null,
-            }
-          : null,
+        form.latestIssue,
         { id: currentUser?.id, name: currentUser?.displayName },
       ),
       revisions: article?.revisions ?? [],
@@ -1259,6 +1267,18 @@ export default function AdminStoryEditor() {
                 </div>
                 <p className="mt-1 text-xs text-violet-700/70">
                   Up to {CAROUSEL_SLOTS} starred stories lead the homepage, fading one to the next.
+                </p>
+              </div>
+              <div>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Square className="h-3.5 w-3.5 fill-red-600 text-red-600" />
+                    <Label className="text-sm font-semibold text-violet-900">{LATEST_ISSUE.name}</Label>
+                  </div>
+                  <Switch checked={form.latestIssue} onCheckedChange={(on) => updateField('latestIssue', on)} />
+                </div>
+                <p className="mt-1 text-xs text-violet-700/70">
+                  In the newest print issue, listed on the red {LATEST_ISSUE.name} page in the menu.
                 </p>
               </div>
               <div className="flex items-center justify-between">

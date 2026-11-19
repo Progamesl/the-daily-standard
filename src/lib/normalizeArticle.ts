@@ -93,6 +93,7 @@ export function normalizeArticle(input: unknown): Article {
     author: normalizeAuthor(a.author),
     coAuthors: normalizeCoAuthors(a.coAuthors),
     topics: strArray(a.topics),
+    latestIssue: a.latestIssue === true,
     midImage: normalizeMidImage(a.midImage),
     publishedAt: date(a.publishedAt),
     updatedAt: a.updatedAt ? date(a.updatedAt) : undefined,
