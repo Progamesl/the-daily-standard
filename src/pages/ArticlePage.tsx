@@ -13,9 +13,12 @@ import {
 import {
   getMostPopularPublic,
   getPublicArticlesBySection,
+  getAuthorProfiles,
 } from "@/lib/publicDataService";
 import { getImageOrNull, picturesFirst } from "@/lib/imageHelpers";
 import { storyAuthors, bylineText } from "@/lib/coAuthors";
+import { authorPhotos, withProfile } from "@/lib/authorProfiles";
+import { AuthorPhoto } from "@/components/article/AuthorPhoto";
 import { placeMidImage } from "@/lib/midImage";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { DocumentHead } from "@/components/seo/DocumentHead";
@@ -129,7 +132,13 @@ export default function ArticlePage() {
     fontSize === "large" ? "text-lg leading-[1.85]" :
     "text-base leading-[1.8]";
 
-  const authors = storyAuthors(article);
+  // Photos and bios come from the writers' profiles: the story itself often
+  // has only an id and a name for them (see authorProfiles.ts).
+  const profiles = getAuthorProfiles();
+  const authors = storyAuthors(article).map((a) => ({
+    ...withProfile(a, profiles),
+    photos: authorPhotos(a, profiles),
+  }));
   const byline = bylineText(article);
 
   const jsonLd = {
@@ -207,8 +216,9 @@ export default function ArticlePage() {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm border-y border-border py-4 text-muted-foreground">
               {authors.map((a) => (
                 <div key={a.id || a.name} className="flex items-center gap-3">
-                  <img
-                    src={a.image || "/favicon.png"}
+                  <AuthorPhoto
+                    key={a.photos.join("|")}
+                    photos={a.photos}
                     alt={a.name}
                     className="w-10 h-10 rounded-full object-cover"
                   />
@@ -318,8 +328,9 @@ export default function ArticlePage() {
               <div className="mt-8 p-4 sm:p-6 bg-muted rounded-lg divide-y divide-border">
                 {authors.map((a) => (
                   <div key={a.id || a.name} className="flex flex-col sm:flex-row items-center sm:items-start gap-3 sm:gap-4 text-center sm:text-left py-4 first:pt-0 last:pb-0">
-                    <img
-                      src={a.image || "/favicon.png"}
+                    <AuthorPhoto
+                      key={a.photos.join("|")}
+                      photos={a.photos}
                       alt={a.name}
                       className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover"
                       loading="lazy"

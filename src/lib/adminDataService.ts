@@ -1188,6 +1188,8 @@ function seedAuthorsIfEmpty(): void {
       };
     });
     setStorage(AUTHORS_KEY, map);
+    // Pages already on screen read authors for byline photos; let them redraw.
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('supabase-data-loaded'));
   });
 }
 

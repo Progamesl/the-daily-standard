@@ -287,6 +287,16 @@ export function getAllPublicAuthors(): Author[] {
   return mergeAllAuthors();
 }
 
+/**
+ * Every profile this browser knows, for filling in bylines (authorProfiles.ts):
+ * the newsroom's list first, then the archive's. Unlike getAllPublicAuthors
+ * this keeps two entries with the same name — the archive often has someone
+ * twice, once with only an initials picture and once with their photo.
+ */
+export function getAuthorProfiles(): Author[] {
+  return [...getAdminAuthorsList(), ...seedAuthors];
+}
+
 export function getPublicAuthorById(id: string): Author | undefined {
   return getAllPublicAuthors().find(a => a.id === id);
 }

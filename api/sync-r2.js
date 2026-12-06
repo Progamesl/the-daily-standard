@@ -89,6 +89,64 @@ function readMidImage(notes) {
   };
 }
 
+/**
+ * Bylines with each writer's photo and bio from their profile. A story row
+ * carries only author_id and author_name (co-authors just an id and a name),
+ * and the archive gives most writers a generated initials picture
+ * (ui-avatars.com) where a real photo exists, sometimes under a second id for
+ * the same person. So authors are matched to profiles by id and by name, and
+ * the first real photo wins: the newsroom's author list (kept current by
+ * editors) first, then the story's own, then the archive's — many of whose
+ * school-website photos have since been taken down. The article page steps
+ * past any photo that fails to load. A copy of src/lib/authorProfiles.ts.
+ */
+function isGeneratedAvatar(url) {
+  return /^https?:\/\/ui-avatars\.com\//i.test(url || '');
+}
+
+function nameKey(name) {
+  return String(name || '').normalize('NFC').trim().toLowerCase();
+}
+
+function profileIndex(profiles) {
+  const byId = new Map();
+  const byName = new Map();
+  for (const p of profiles) {
+    if (!p || !p.name) continue;
+    const id = String(p.id ?? '');
+    if (id) byId.set(id, [...(byId.get(id) || []), p]);
+    const key = nameKey(p.name);
+    byName.set(key, [...(byName.get(key) || []), p]);
+  }
+  return { byId, byName };
+}
+
+function matchesIn(index, author) {
+  const found = [
+    ...(author.id ? index.byId.get(String(author.id)) || [] : []),
+    ...(index.byName.get(nameKey(author.name)) || []),
+  ];
+  return [...new Set(found)];
+}
+
+function withProfile(author, newsroom, archive) {
+  if (!author || !author.name) return author;
+  const fromNewsroom = matchesIn(newsroom, author);
+  const fromArchive = matchesIn(archive, author);
+  const pictures = [...fromNewsroom.map(p => p.image), author.image, ...fromArchive.map(p => p.image)].filter(Boolean);
+  const image = pictures.find(i => !isGeneratedAvatar(i)) ?? pictures[0] ?? '';
+  const bio = author.bio || [...fromNewsroom, ...fromArchive].find(p => p.bio)?.bio || '';
+  return { ...author, image, bio };
+}
+
+function withProfiles(article, newsroom, archive) {
+  return {
+    ...article,
+    author: withProfile(article.author, newsroom, archive),
+    ...(Array.isArray(article.coAuthors) ? { coAuthors: article.coAuthors.map(c => withProfile(c, newsroom, archive)) } : {}),
+  };
+}
+
 function rowToPublic(row) {
   const coAuthors = Array.isArray(row.coAuthors) ? row.coAuthors : readCoAuthors(row.internal_notes);
   const topics = Array.isArray(row.topics) ? row.topics : readTopics(row.internal_notes);
@@ -203,6 +261,15 @@ export default async function handler(req, res) {
         bySlug[a.slug] = a;
       }
     }
+
+    // 3b. Writers' photos and bios for the bylines, from the newsroom's author
+    // list (readable with the anonymous key) and the archive's. Without these
+    // a story saved in the CMS has no byline photo at all.
+    const { data: authorRows, error: authorsError } = await supabase.from('authors').select('id,name,bio,image');
+    if (authorsError) console.warn('[sync-r2] Could not load author profiles; bylines keep what the stories carry.', authorsError.message);
+    const newsroom = profileIndex(authorRows || []);
+    const archive = profileIndex(octagonData.authors || []);
+    for (const slug of Object.keys(bySlug)) bySlug[slug] = withProfiles(bySlug[slug], newsroom, archive);
 
     // 4. Build list (no body) sorted newest first
     const list = Object.values(bySlug)
