@@ -1,11 +1,12 @@
 import { motion, useScroll, useTransform } from 'framer-motion';
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { Article, formatDate } from '@/data/seedData';
 import { Badge } from '@/components/ui/badge';
 import { Calendar, Clock, User } from 'lucide-react';
 import { sanitizeArticleHtml } from '@/lib/sanitizeHtml';
 import { bylineText } from '@/lib/coAuthors';
-import { placeMidImage } from '@/lib/midImage';
+import { placeStoryMedia } from '@/lib/storyMedia';
+import { StoryMediaPortals } from '@/components/article/StoryMedia';
 
 interface CinematicArticleProps {
   article: Article;
@@ -13,6 +14,11 @@ interface CinematicArticleProps {
 
 export function CinematicArticle({ article }: CinematicArticleProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const bodyHtml = useMemo(
+    () => sanitizeArticleHtml(placeStoryMedia(article.body, article.media)),
+    [article.body, article.media],
+  );
   const { scrollYProgress } = useScroll({
     target: containerRef,
     offset: ["start start", "end start"]
@@ -118,8 +124,10 @@ export function CinematicArticle({ article }: CinematicArticleProps) {
               prose-blockquote:border-violet-500 prose-blockquote:bg-white/5 prose-blockquote:p-6 prose-blockquote:rounded-xl prose-blockquote:text-slate-200 prose-blockquote:italic
               selection:bg-violet-500/30 selection:text-white"
             style={{ fontFamily: "'Inter', sans-serif" }}
-            dangerouslySetInnerHTML={{ __html: sanitizeArticleHtml(placeMidImage(article.body, article.midImage)) }}
+            ref={bodyRef}
+            dangerouslySetInnerHTML={{ __html: bodyHtml }}
           />
+          <StoryMediaPortals rootRef={bodyRef} html={bodyHtml} media={article.media} tone="dark" />
 
           {/* Tags */}
           {article.tags.length > 0 && (

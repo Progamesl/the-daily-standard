@@ -16,7 +16,7 @@
  */
 
 import type { Article, Author } from '@/data/seedData';
-import { normalizeMidImage } from '@/lib/midImage';
+import { normalizeStoryMedia, fromLegacyMidImage } from '@/lib/storyMedia';
 
 /** Coerce to a string. null/undefined/NaN become ''. */
 export function str(value: unknown, fallback = ''): string {
@@ -78,7 +78,9 @@ function normalizeCoAuthors(value: unknown): Author[] {
  * Returns a new object; the input is not mutated.
  */
 export function normalizeArticle(input: unknown): Article {
-  const a = (input ?? {}) as Record<string, unknown>;
+  const { midImage, ...a } = (input ?? {}) as Record<string, unknown>;
+  // Stories published before media lists carry their one picture as midImage.
+  const media = Array.isArray(a.media) ? normalizeStoryMedia(a.media) : fromLegacyMidImage(midImage);
   return {
     ...(a as object),
     id: str(a.id),
@@ -94,7 +96,7 @@ export function normalizeArticle(input: unknown): Article {
     coAuthors: normalizeCoAuthors(a.coAuthors),
     topics: strArray(a.topics),
     latestIssue: a.latestIssue === true,
-    midImage: normalizeMidImage(a.midImage),
+    media: media.length ? media : undefined,
     publishedAt: date(a.publishedAt),
     updatedAt: a.updatedAt ? date(a.updatedAt) : undefined,
     readingTime: num(a.readingTime, 1),

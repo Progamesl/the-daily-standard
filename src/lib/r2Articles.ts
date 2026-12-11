@@ -40,6 +40,9 @@ type R2ArticleRaw = {
   coAuthors?: R2Author[];
   topics?: string[];
   latestIssue?: boolean;
+  /** Photos, carousels and clips inside the story (src/lib/storyMedia.ts). */
+  media?: unknown[];
+  /** The one picture stories carried before media lists. */
   midImage?: { url: string; caption?: string; after?: number | null };
   publishedAt: string;
   updatedAt?: string;

@@ -8,6 +8,7 @@ import {
   getAdminAuthorsList,
   getDeletedAuthorIds,
 } from '../lib/adminDataService';
+import type { StoryMedia } from '../lib/storyMedia';
 
 const octagonData = octagonDataRaw && typeof octagonDataRaw === 'object' ? octagonDataRaw : { sections: [], authors: [], articles: [] };
 
@@ -38,8 +39,8 @@ export interface Article {
   topics?: string[];
   /** In the newest print issue. See src/lib/latestIssue.ts. */
   latestIssue?: boolean;
-  /** A picture between two paragraphs, with its caption. See src/lib/midImage.ts. */
-  midImage?: { url: string; caption: string; after: number | null };
+  /** Photos, carousels and video clips between paragraphs. See src/lib/storyMedia.ts. */
+  media?: StoryMedia[];
   publishedAt: Date;
   updatedAt?: Date;
   readingTime: number;

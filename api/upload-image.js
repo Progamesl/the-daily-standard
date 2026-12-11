@@ -16,6 +16,10 @@
  *   X-File-Name:  original filename (optional, used for extension detection)
  *
  * Response: { url: "https://pub-xxx.r2.dev/images/<uuid>.jpg" }
+ *
+ * Short video clips come here too, when they are small enough (Vercel refuses
+ * request bodies over 4.5 MB); they are stored under videos/. Bigger clips go
+ * straight to R2 through /api/upload-video.
  */
 
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
@@ -48,6 +52,10 @@ function getExtension(contentType, filename) {
     'image/gif': '.gif',
     'image/webp': '.webp',
     'image/avif': '.avif',
+    'video/mp4': '.mp4',
+    'video/quicktime': '.mov',
+    'video/webm': '.webm',
+    'video/x-m4v': '.m4v',
   };
   return map[contentType] || '.jpg';
 }
@@ -88,7 +96,8 @@ export default async function handler(req, res) {
   const contentType = (req.headers['content-type'] || 'image/jpeg').split(';')[0].trim();
   const filename = req.headers['x-file-name'] || '';
   const ext = getExtension(contentType, filename);
-  const key = `images/${randomUUID()}${ext}`;
+  const folder = contentType.startsWith('video/') ? 'videos' : 'images';
+  const key = `${folder}/${randomUUID()}${ext}`;
 
   try {
     const s3 = new S3Client({

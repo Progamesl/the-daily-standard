@@ -1,16 +1,20 @@
 import { useEffect, useRef, useMemo } from "react";
 import { sanitizeArticleHtml } from "@/lib/sanitizeHtml";
+import { placeStoryMedia, MEDIA_SLOT_ATTR, type StoryMedia } from "@/lib/storyMedia";
+import { StoryMediaPortals } from "@/components/article/StoryMedia";
 
 interface ArticleContentProps {
   html: string;
   className?: string;
+  /** Photos, carousels and clips placed between its paragraphs. */
+  media?: StoryMedia[];
 }
 
 /**
  * Renders article body HTML. Keeps all images (publication + Google Docs embeds);
  * hides broken ones on error. No placeholder boxes.
  */
-export function ArticleContent({ html, className = "" }: ArticleContentProps) {
+export function ArticleContent({ html, className = "", media }: ArticleContentProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Extract font size from className
@@ -33,7 +37,8 @@ export function ArticleContent({ html, className = "" }: ArticleContentProps) {
   // story body would run for every reader — and story bodies come from staff,
   // from a WordPress export, and from pasted Google Docs.
   const cleaned = useMemo(() => {
-    let result = sanitizeArticleHtml(html || "").trim();
+    // Media goes in as empty markers, which the page fills in below.
+    let result = sanitizeArticleHtml(placeStoryMedia(html || "", media)).trim();
 
 
     // Normalize HTML to prevent flickering when background data is slightly different
@@ -65,7 +70,7 @@ export function ArticleContent({ html, className = "" }: ArticleContentProps) {
         }
         return match;
       });
-  }, [html]);
+  }, [html, media]);
 
   useEffect(() => {
     if (!containerRef.current || !cleaned) return;
@@ -79,7 +84,10 @@ export function ArticleContent({ html, className = "" }: ArticleContentProps) {
       }
     });
 
-    const images = containerRef.current.querySelectorAll("img");
+    // Not the story's media blocks: React draws those and handles their own
+    // failures, and removing its nodes from under it would break the page.
+    const images = Array.from(containerRef.current.querySelectorAll("img"))
+      .filter((img) => !img.closest(`[${MEDIA_SLOT_ATTR}]`));
     images.forEach((img) => {
       img.onerror = () => {
         const fig = img.closest("figure");
@@ -98,11 +106,14 @@ export function ArticleContent({ html, className = "" }: ArticleContentProps) {
   }
 
   return (
-    <div
-      ref={containerRef}
-      className={`article-body prose prose-lg max-w-none ap-style ${className}`}
-      style={{ ...fontSizeStyle, color: 'hsl(var(--foreground))', minHeight: '100px' }}
-      dangerouslySetInnerHTML={{ __html: cleaned }}
-    />
+    <>
+      <div
+        ref={containerRef}
+        className={`article-body prose prose-lg max-w-none ap-style ${className}`}
+        style={{ ...fontSizeStyle, color: 'hsl(var(--foreground))', minHeight: '100px' }}
+        dangerouslySetInnerHTML={{ __html: cleaned }}
+      />
+      <StoryMediaPortals rootRef={containerRef} html={cleaned} media={media} />
+    </>
   );
 }

@@ -5,7 +5,8 @@
  * whose content is JSON tagged with a `kind` — because adding a column means a
  * database migration before the feature can help anybody. The trash has always
  * recorded who deleted a story this way; co-authors (coAuthors.ts), topic
- * pages (topics.ts), the picture inside the story (midImage.ts) and the
+ * pages (topics.ts), photos and video inside the story (storyMedia.ts; the
+ * older single picture was 'mid_image') and the
  * latest issue (latestIssue.ts) use it too.
  *
  * These entries are data, not notes anybody wrote, so the notes panel hides
@@ -16,7 +17,7 @@
 import type { InternalNote } from '@/lib/adminDataService';
 
 /** The kinds of entry that hold story data and stay out of the notes panel. */
-export const STORY_DATA_KINDS = ['co_authors', 'topics', 'mid_image', 'latest_issue'] as const;
+export const STORY_DATA_KINDS = ['co_authors', 'topics', 'mid_image', 'media', 'latest_issue'] as const;
 export type StoryDataKind = (typeof STORY_DATA_KINDS)[number];
 
 function parse(note: unknown): Record<string, unknown> | null {

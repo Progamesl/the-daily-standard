@@ -19,7 +19,6 @@ import { getImageOrNull, picturesFirst } from "@/lib/imageHelpers";
 import { storyAuthors, bylineText } from "@/lib/coAuthors";
 import { authorPhotos, withProfile } from "@/lib/authorProfiles";
 import { AuthorPhoto } from "@/components/article/AuthorPhoto";
-import { placeMidImage } from "@/lib/midImage";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { DocumentHead } from "@/components/seo/DocumentHead";
 import { useDataSync } from "@/contexts/DataSyncContext";
@@ -309,7 +308,7 @@ export default function ArticlePage() {
                   <div className="h-4 bg-muted rounded w-4/5" />
                 </div>
               ) : (
-                <ArticleContent html={placeMidImage(article.body, article.midImage)} className={fontSizeClass} />
+                <ArticleContent html={article.body} media={article.media} className={fontSizeClass} />
               )}
 
               {/* Tags */}

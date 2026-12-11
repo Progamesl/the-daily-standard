@@ -25,7 +25,7 @@ import { normalizeArticle, slugMatches } from '@/lib/normalizeArticle';
 import { readCoAuthors } from '@/lib/coAuthors';
 import { readTopics } from '@/lib/topics';
 import { LATEST_ISSUE, readLatestIssue } from '@/lib/latestIssue';
-import { readMidImage } from '@/lib/midImage';
+import { readStoryMedia } from '@/lib/storyMedia';
 
 // The bundled WordPress export isn't runtime-type-checked either (it contains
 // e.g. a numeric tag and a numeric slug). Normalise it once, lazily, rather
@@ -86,7 +86,7 @@ function adminToPublic(admin: AdminArticle): Article {
     coAuthors: readCoAuthors(admin.internalNotes),
     topics: readTopics(admin.internalNotes),
     latestIssue: readLatestIssue(admin.internalNotes),
-    midImage: readMidImage(admin.internalNotes),
+    media: readStoryMedia(admin.internalNotes),
     publishedAt: new Date(admin.publishedAt),
     updatedAt: admin.updatedAt ? new Date(admin.updatedAt) : undefined,
     readingTime: admin.readingTime,

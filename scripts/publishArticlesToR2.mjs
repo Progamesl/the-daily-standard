@@ -46,7 +46,7 @@ function getRequiredEnv() {
   return env;
 }
 
-/** Co-authors, topic pages, the picture inside the story and the latest issue, kept among a story's internal notes — copies of the ones in api/sync-r2.js. */
+/** Co-authors, topic pages, photos and video inside the story, and the latest issue, kept among a story's internal notes — copies of the ones in api/sync-r2.js. */
 function readNoteEntry(notes, kind) {
   if (!Array.isArray(notes)) return null;
   for (const note of notes) {
@@ -75,16 +75,42 @@ function readLatestIssue(notes) {
   return readNoteEntry(notes, 'latest_issue') !== null;
 }
 
-function readMidImage(notes) {
-  const entry = readNoteEntry(notes, 'mid_image');
-  const url = typeof entry?.url === 'string' ? entry.url.trim() : '';
-  if (!/^https?:\/\//i.test(url)) return null;
-  const after = Number(entry.after);
-  return {
-    url,
-    caption: typeof entry.caption === 'string' ? entry.caption.trim() : '',
-    after: Number.isInteger(after) && after > 0 ? after : null,
-  };
+/**
+ * Photos, carousels and video clips placed between paragraphs, each with
+ * captions (src/lib/storyMedia.ts, which this copies). A story saved before
+ * media lists carries its one picture as a 'mid_image' entry instead.
+ */
+function normalizeStoryMedia(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  const ids = new Set();
+  let videos = 0;
+  value.forEach((raw, i) => {
+    if (!raw || typeof raw !== 'object') return;
+    const kind = raw.kind === 'carousel' || raw.kind === 'video' ? raw.kind : 'image';
+    const items = (Array.isArray(raw.items) ? raw.items : [])
+      .filter(item => item && typeof item.url === 'string' && /^https?:\/\//i.test(item.url.trim()))
+      .map(item => ({ url: item.url.trim(), caption: typeof item.caption === 'string' ? item.caption.trim() : '' }))
+      .slice(0, kind === 'carousel' ? 3 : 1);
+    if (!items.length) return;
+    if (kind === 'video' && ++videos > 2) return;
+    let id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `media-${i + 1}`;
+    if (ids.has(id)) id = `media-${i + 1}`;
+    ids.add(id);
+    const after = Number(raw.after);
+    out.push({ id, kind, items, after: Number.isInteger(after) && after > 0 ? after : null });
+  });
+  return out;
+}
+
+function storyMediaOf(row) {
+  if (Array.isArray(row.media)) return normalizeStoryMedia(row.media);
+  const entry = readNoteEntry(row.internal_notes, 'media');
+  if (entry) return normalizeStoryMedia(entry.blocks);
+  const mid = row.midImage ?? readNoteEntry(row.internal_notes, 'mid_image');
+  return mid
+    ? normalizeStoryMedia([{ id: 'mid-image', kind: 'image', items: [{ url: mid.url, caption: mid.caption }], after: mid.after }])
+    : [];
 }
 
 /**
@@ -148,7 +174,7 @@ function withProfiles(article, newsroom, archive) {
 function rowToPublic(row) {
   const coAuthors = Array.isArray(row.coAuthors) ? row.coAuthors : readCoAuthors(row.internal_notes);
   const topics = Array.isArray(row.topics) ? row.topics : readTopics(row.internal_notes);
-  const midImage = row.midImage ?? readMidImage(row.internal_notes);
+  const media = storyMediaOf(row);
   const latestIssue = row.latestIssue === true || readLatestIssue(row.internal_notes);
   return {
     id: String(row.id ?? ''),
@@ -179,7 +205,7 @@ function rowToPublic(row) {
     ...(coAuthors.length ? { coAuthors } : {}),
     ...(topics.length ? { topics } : {}),
     ...(latestIssue ? { latestIssue: true } : {}),
-    ...(midImage ? { midImage } : {}),
+    ...(media.length ? { media } : {}),
   };
 }
 

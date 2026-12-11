@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -40,7 +40,8 @@ import { TOPICS, readTopics, withTopics } from '@/lib/topics';
 import { isStoryDataNote } from '@/lib/storyNotes';
 import { CAROUSEL_SLOTS } from '@/lib/homepageCarousel';
 import { LATEST_ISSUE, readLatestIssue, withLatestIssue } from '@/lib/latestIssue';
-import { readMidImage, withMidImage, paragraphTexts, midImageSlot } from '@/lib/midImage';
+import { readStoryMedia, withStoryMedia, withItemKeys, fromLegacyMidImage, isWebAddress, type StoryMedia } from '@/lib/storyMedia';
+import { StoryMediaEditor } from '@/components/admin/StoryMediaEditor';
 import { cn } from '@/lib/utils';
 import { DocxImporter } from '@/components/admin/DocxImporter';
 
@@ -74,11 +75,8 @@ interface FormState {
   metaDescription: string;
   ogImage: string;
   canonicalUrl: string;
-  // Picture inside the story (see src/lib/midImage.ts)
-  midImage: string;
-  midImageCaption: string;
-  /** 'middle', or the paragraph it follows, counting from 1. */
-  midImageAfter: string;
+  /** Photos, carousels and clips between paragraphs (see src/lib/storyMedia.ts). */
+  media: StoryMedia[];
   // Homepage Feature
   featured: boolean;
   /** On the Latest Issue page (see src/lib/latestIssue.ts). */
@@ -92,7 +90,7 @@ const emptyForm: FormState = {
   publishedAt: new Date().toISOString().slice(0, 16),
   assignedToId: '', deadline: '', priority: 'normal', pitchSummary: '',
   metaTitle: '', metaDescription: '', ogImage: '', canonicalUrl: '',
-  midImage: '', midImageCaption: '', midImageAfter: 'middle',
+  media: [],
   featured: false, latestIssue: false, isCinematic: false,
 };
 
@@ -132,6 +130,9 @@ export default function AdminStoryEditor() {
   };
 
   const [form, setForm]         = useState<FormState>(emptyForm);
+  /** The media list on screen now, for code that runs after an await. */
+  const latestMedia = useRef(form.media);
+  latestMedia.current = form.media;
   const [saving, setSaving]     = useState(false);
   const [lastSaved, setLastSaved] = useState<Date | null>(null);
   const [dirty, setDirty]       = useState(false);
@@ -155,11 +156,18 @@ export default function AdminStoryEditor() {
   // decorative.
   const [recovery, setRecovery] = useState<{ form: FormState; at: number } | null>(null);
 
+  // A new story's first save moves the editor to the story's own address,
+  // which loads the saved copy back in. A photo, carousel or clip still waiting
+  // for its picture is not saved (there is nothing to save yet), so it would
+  // vanish; the media list on screen is carried across instead, until the
+  // next save or a restored revision replaces it.
+  const carriedMedia = useRef<{ id: string; media: StoryMedia[] } | null>(null);
+
   const applyArticleToForm = useCallback((a: AdminArticle) => {
     if (!a) return;
+    const carried = carriedMedia.current?.id === a.id ? carriedMedia.current.media : null;
     console.log(`📡 Applying article to form: ${a.headline} (Body length: ${a.body?.length ?? 0})`);
     setArticle(a);
-    const mid = readMidImage(a.internalNotes);
     setForm({
       headline: a.headline || '', 
       dek: a.dek || '', 
@@ -180,9 +188,7 @@ export default function AdminStoryEditor() {
       metaDescription: a.metaDescription ?? '',
       ogImage: a.ogImage ?? '',
       canonicalUrl: a.canonicalUrl ?? '',
-      midImage: mid?.url ?? '',
-      midImageCaption: mid?.caption ?? '',
-      midImageAfter: mid?.after ? String(mid.after) : 'middle',
+      media: carried ?? withItemKeys(readStoryMedia(a.internalNotes)),
       featured: a.featured ?? false,
       latestIssue: readLatestIssue(a.internalNotes),
       isCinematic: a.isCinematic ?? false,
@@ -355,6 +361,21 @@ export default function AdminStoryEditor() {
     setDirty(true);
   }, [isNew]);
 
+  // Media changes arrive as functions of the current list: a clip can finish
+  // uploading while someone edits another block (see StoryMediaEditor).
+  const updateMedia = useCallback((change: (media: StoryMedia[]) => StoryMedia[]) => {
+    setForm(prev => {
+      const media = change(prev.media);
+      if (media === prev.media) return prev;
+      setUndoStack(stack => [...stack, prev].slice(-50));
+      setRedoStack([]);
+      return { ...prev, media };
+    });
+    setDirty(true);
+  }, []);
+  /** Clips uploading right now; saving waits for them. */
+  const videoUploads = useRef(0);
+
   const handleUndo = useCallback(() => {
     if (undoStack.length === 0) return;
     setForm(current => {
@@ -380,13 +401,6 @@ export default function AdminStoryEditor() {
   const readingTime = useMemo(() => calculateReadingTime(form.body), [form.body]);
   const wordCount   = useMemo(() => countWords(form.body), [form.body]);
 
-  // The story's paragraphs, so "Where it goes" can name them. Only worked out
-  // once there is a picture to place.
-  const bodyParagraphs = useMemo(
-    () => (form.midImage ? paragraphTexts(form.body) : []),
-    [form.body, form.midImage],
-  );
-
   // Co-authors and topic pages ride along in the notes (see src/lib/storyNotes.ts)
   // but are not notes anybody wrote, so they are kept out of the panel and its count.
   const visibleNotes = useMemo(
@@ -406,7 +420,7 @@ export default function AdminStoryEditor() {
     return { picked, available: allAuthors.filter(a => !taken.has(a.id)) };
   }, [form.coAuthorIds, form.authorId, allAuthors, article]);
 
-  const buildArticle = (status: WorkflowStatus, body = form.body, midImageUrl = form.midImage): AdminArticle => {
+  const buildArticle = (status: WorkflowStatus, body = form.body, media = form.media): AdminArticle => {
     const author = allAuthors.find(a => a.id === form.authorId) ?? {
       id: form.authorId || 'unknown',
       name: 'Unknown Author', role: 'Student Journalist', bio: '',
@@ -441,19 +455,13 @@ export default function AdminStoryEditor() {
       featured: form.featured || undefined,
       isCinematic: form.isCinematic || undefined,
       internalNotes: withLatestIssue(
-        withMidImage(
+        withStoryMedia(
           withTopics(
             withCoAuthors(article?.internalNotes, coAuthors, { id: currentUser?.id, name: currentUser?.displayName }),
             form.topics ?? [],
             { id: currentUser?.id, name: currentUser?.displayName },
           ),
-          /^https?:\/\//i.test(midImageUrl.trim())
-            ? {
-                url: midImageUrl.trim(),
-                caption: (form.midImageCaption ?? '').trim(),
-                after: form.midImageAfter === 'middle' ? null : Number(form.midImageAfter) || null,
-              }
-            : null,
+          media,
           { id: currentUser?.id, name: currentUser?.displayName },
         ),
         form.latestIssue,
@@ -492,6 +500,11 @@ export default function AdminStoryEditor() {
   };
 
   const doSave = async (status: WorkflowStatus, silent = false) => {
+    // A clip half-way up has no address yet, so saving now would leave it out.
+    if (videoUploads.current > 0) {
+      if (!silent) toast.warning('A video clip is still uploading', { description: 'Save again once it has finished.' });
+      return;
+    }
     setSaving(true);
     // Saving the row and updating the public site are two separate things, and
     // the second one used to fail in silence — the editor was told readers could
@@ -518,27 +531,33 @@ export default function AdminStoryEditor() {
         );
       }
 
-      // The picture inside the story can arrive as a pasted data: URL too.
-      // It goes up the same way; if that fails the one already saved is kept
-      // rather than the story losing its picture.
-      let midImageUrl = (form.midImage ?? '').trim();
-      if (midImageUrl.startsWith('data:')) {
-        const up = await uploadInlineImages(`<img src="${midImageUrl}">`);
-        const uploadedSrc = /src="([^"]+)"/.exec(up.html)?.[1] ?? '';
-        if (/^https?:\/\//i.test(uploadedSrc)) {
-          midImageUrl = uploadedSrc;
-          setForm(prev => (prev.midImage === form.midImage ? { ...prev, midImage: uploadedSrc } : prev));
-        } else {
-          midImageUrl = readMidImage(article?.internalNotes)?.url ?? '';
-          if (!silent) {
-            toast.warning('The picture inside the story could not be uploaded', {
-              description: 'Try adding it again, or paste a link to it instead.',
-            });
-          }
+      // A photo inside the story can arrive as a pasted data: URL too (a
+      // Ctrl-drop into its box). It goes up the same way; one that cannot be
+      // uploaded is left out of what is saved, and the editor is told.
+      let media = form.media;
+      const pasted = media.flatMap(b => b.items.map(i => i.url.trim())).filter(u => u.startsWith('data:'));
+      if (pasted.length) {
+        const uploadedTo = new Map<string, string>();
+        for (const dataUrl of new Set(pasted)) {
+          const up = await uploadInlineImages(`<img src="${dataUrl}">`);
+          const src = /src="([^"]+)"/.exec(up.html)?.[1] ?? '';
+          if (isWebAddress(src)) uploadedTo.set(dataUrl, src);
+        }
+        media = media.map(b => ({
+          ...b,
+          items: b.items.map(i => (uploadedTo.has(i.url.trim()) ? { ...i, url: uploadedTo.get(i.url.trim())! } : i)),
+        }));
+        const uploaded = media;
+        setForm(prev => (prev.media === form.media ? { ...prev, media: uploaded } : prev));
+        const failed = new Set(pasted).size - uploadedTo.size;
+        if (failed && !silent) {
+          toast.warning(`${failed} ${failed === 1 ? 'photo' : 'photos'} inside the story could not be uploaded`, {
+            description: 'Try adding them again, or paste a link instead.',
+          });
         }
       }
 
-      const built = buildArticle(status, inline.html, midImageUrl);
+      const built = buildArticle(status, inline.html, media);
       const userId   = currentUser?.id;
       const userName = currentUser?.displayName;
 
@@ -571,11 +590,13 @@ export default function AdminStoryEditor() {
         setDirty(false);
         setLastSaved(new Date());
         setArticle(created);
+        carriedMedia.current = { id: created.id, media: latestMedia.current };
         navigate(`/admin/stories/edit/${created.id}`, { replace: true });
         logFor(created.id);
         if (!silent) reportSave(status, publish);
       } else {
         const saved = await adminData.saveAdminArticle({ ...built, id }, userId, userName, undefined, { onPublish });
+        carriedMedia.current = null;
         setDirty(false);
         setLastSaved(new Date());
         setArticle(saved);
@@ -630,6 +651,7 @@ export default function AdminStoryEditor() {
     const adminData = await import('@/lib/adminDataService');
     const restored = await adminData.restoreRevision(id, restoreTarget.id, currentUser?.id ?? '', currentUser?.displayName ?? '');
     if (restored) {
+      carriedMedia.current = null;
       applyArticleToForm(restored);
       logActivity(
         'revision_restored',
@@ -834,8 +856,17 @@ export default function AdminStoryEditor() {
                 className="bg-amber-600 hover:bg-amber-700"
                 onClick={() => {
                   setUndoStack(stack => [...stack, form].slice(-50));
-                  // Copies kept before co-authors existed have no list of them.
-                  setForm({ ...emptyForm, ...recovery.form });
+                  // Copies kept before co-authors existed have no list of them, and
+                  // copies kept before media lists have one picture instead.
+                  const kept = recovery.form as FormState & { midImage?: string; midImageCaption?: string; midImageAfter?: string };
+                  const { midImage, midImageCaption, midImageAfter, ...restored } = kept;
+                  setForm({
+                    ...emptyForm,
+                    ...restored,
+                    media: withItemKeys(Array.isArray(kept.media)
+                      ? kept.media
+                      : fromLegacyMidImage({ url: midImage, caption: midImageCaption, after: midImageAfter })),
+                  });
                   setDirty(true);
                   setRecovery(null);
                   toast.success('Edits restored — save when you are happy with them');
@@ -862,68 +893,15 @@ export default function AdminStoryEditor() {
             <RichTextEditor value={form.body} onChange={(html) => updateField('body', html)} placeholder="Body…" />
             <p className="text-xs text-slate-400 mt-2">{readingTime} min read · {wordCount} words</p>
 
-            {/* A picture inside the story. Kept apart from the body so it can
-                be swapped, moved or removed here without touching the story's
-                HTML; it is placed between paragraphs when the story is shown. */}
-            <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-              <div>
-                <p className="text-sm font-medium text-slate-900">
-                  Picture inside the story <span className="font-normal text-slate-400">— optional</span>
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  A chart, graph or second photo, shown between two paragraphs with its own caption.
-                </p>
-              </div>
-              <ImageUpload
-                label="Image"
-                value={form.midImage}
-                onChange={(url) => updateField('midImage', url)}
-                caption={form.midImageCaption}
-                onCaptionChange={(v) => updateField('midImageCaption', v)}
-                pasteAnywhere={false}
-              />
-              {form.midImage.trim() && (
-                <>
-                  {!form.midImageCaption.trim() && (
-                    <p className="-mt-3 text-xs text-slate-500">
-                      No caption yet. Say what it shows, and where any numbers come from.
-                    </p>
-                  )}
-                  <div>
-                    <Label className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2 block">Where it goes</Label>
-                    <Select value={form.midImageAfter} onValueChange={(v) => updateField('midImageAfter', v)}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="middle">Halfway through the story</SelectItem>
-                        {Array.from(
-                          { length: Math.max(bodyParagraphs.length - 1, Number(form.midImageAfter) || 0) },
-                          (_, i) => {
-                            const text = bodyParagraphs[i] ?? '';
-                            const opening = text.length > 48 ? `${text.slice(0, 48).trimEnd()}…` : text;
-                            return (
-                              <SelectItem key={i + 1} value={String(i + 1)}>
-                                After paragraph {i + 1}{opening ? `: “${opening}”` : ''}
-                              </SelectItem>
-                            );
-                          },
-                        )}
-                      </SelectContent>
-                    </Select>
-                    <p className="mt-1 text-xs text-slate-400">
-                      {bodyParagraphs.length < 2
-                        ? 'Once the story has two paragraphs it sits between them; until then it goes at the end.'
-                        : (() => {
-                            const slot = midImageSlot(
-                              bodyParagraphs.length,
-                              form.midImageAfter === 'middle' ? null : Number(form.midImageAfter) || null,
-                            );
-                            return `Readers see it between paragraphs ${slot} and ${slot + 1}.`;
-                          })()}
-                    </p>
-                  </div>
-                </>
-              )}
-            </div>
+            {/* Photos, carousels and clips inside the story. Kept apart from the
+                body so they can be added, moved or removed here without touching
+                the story's HTML; they are placed between paragraphs when shown. */}
+            <StoryMediaEditor
+              media={form.media}
+              onChange={updateMedia}
+              bodyHtml={form.body}
+              onUploadsChange={(n) => { videoUploads.current = n; }}
+            />
 
             {/* Notes & Revisions Panel */}
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
